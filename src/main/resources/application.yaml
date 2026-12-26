@@ -1,0 +1,67 @@
+spring:
+  main:
+    banner-mode: "off"
+  application:
+    name: notification-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/notify}
+    username: ${DB_USER:notify}
+    password: ${DB_PASSWORD:}
+  mvc:
+    problemdetails:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        # Give up well before the outbox transaction has been open for long. It tries again.
+        max.block.ms: 5000
+        request.timeout.ms: 4000
+        delivery.timeout.ms: 8000
+    consumer:
+      group-id: notification-service
+      # A new group starts at the oldest message. The default, the newest, would miss
+      # everything published before the first consumer was ready.
+      auto-offset-reset: earliest
+      # Kafka expects a consumer back within 5 minutes, or gives its messages to another one.
+      # Even if each of these 20 runs into every timeout, that is enough.
+      max-poll-records: 20
+      properties:
+        # How long a crashed consumer keeps its share of the messages. The default is 45 s.
+        session.timeout.ms: 10000
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    properties:
+      # JavaMail waits forever by default.
+      mail.smtp.connectiontimeout: 2000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+
+server:
+  shutdown: graceful
+
+management:
+  server:
+    port: 8081   # health checks stay off the public port
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+notify:
+  sender: ${MAIL_SENDER:no-reply@notify.example}
+  topic: notifications
+  outbox-interval: 200ms
+  # Tries at 0 s, then after 2, 6, 18, 54 and 60 s more: a mail server may be away for more
+  # than 2 minutes before a notification counts as failed.
+  retry:
+    attempts: 6
+    delay: 2000
+    multiplier: 3
+    max-delay: 60000
