@@ -1,0 +1,86 @@
+name: notification-service
+
+services:
+  app:
+    build: .
+    image: notification-service:local
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/notify
+      DB_USER: notify
+      DB_PASSWORD: ${DB_PASSWORD:?copy .env.example to .env first}
+      KAFKA_SERVERS: kafka:9092
+      SMTP_HOST: mailpit
+    ports: ["127.0.0.1:8091:8080"]
+    depends_on:
+      db: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      # Not mailpit: emails wait until it is there.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/actuator/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+      start_interval: 2s
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: notify
+      POSTGRES_USER: notify
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [db-data:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+      start_interval: 1s
+
+  # A single broker, so every replication factor is 1. Real use needs at least three.
+  kafka:
+    image: apache/kafka:4.2.2
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms256m
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+      start_interval: 3s
+
+  # Test inbox that catches every email: http://localhost:8026
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      MP_ENABLE_CHAOS: "true"     # lets a test make it refuse emails
+      MP_MAX_MESSAGES: 20000
+      MP_DATABASE: /tmp/mailpit.db   # keeps the emails when the crash test kills it
+    ports: ["127.0.0.1:8026:8025"]
+
+volumes:
+  db-data:
+  kafka-data:
